@@ -279,7 +279,7 @@ function setup_ssh_keys() {
             echo ""
             log_info "Verifying SSH key with GitHub..."
             local ssh_output
-            ssh_output=$(ssh -i "${git_identity_file}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -T git@github.com 2>&1 || true)
+            ssh_output=$(ssh -F /dev/null -i "${git_identity_file}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -T git@github.com 2>&1 || true)
             if echo "$ssh_output" | grep -qi "successfully authenticated"; then
                 log_success "SSH key verified successfully!"
                 key_verified=true
@@ -312,7 +312,13 @@ function setup_dotfiles() {
     log_success
 
     log_task_start "Starting ssh agent"
-    execute keychain --nogui ~/.ssh/identity.git
+    local keychain_args=(--nogui)
+    local keychain_help
+    keychain_help="$(keychain add --help 2>&1 || true)"
+    if [[ "$keychain_help" == *"--immediate"* ]]; then
+        keychain_args=(add --nogui --immediate)
+    fi
+    execute keychain "${keychain_args[@]}" ~/.ssh/identity.git
     log_success
     # shellcheck disable=SC1090
     if [ -f ~/.keychain/"$(hostname)"-sh ]; then
@@ -326,7 +332,7 @@ function setup_dotfiles() {
 
     execute rm -rf "$HOME"/.cfg
     log_task_start "Cloning dotfiles-config"
-    if GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" execute git clone --bare git@github.com:DanTulovsky/dotfiles-config.git "$HOME"/.cfg; then
+    if GIT_SSH_COMMAND="ssh -F /dev/null -i $HOME/.ssh/identity.git -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" execute git clone --bare git@github.com:DanTulovsky/dotfiles-config.git "$HOME"/.cfg; then
         execute config reset --hard HEAD
         execute config config --local status.showUntrackedFiles no
         log_success
@@ -383,6 +389,11 @@ BREW_PACKAGES=(
   zellij
   lazygit
   lazyjournal
+  git-delta
+  difftastic
+  git-lfs
+  gh
+  bat
 
   # Language servers
   vscode-langservers-extracted
@@ -415,6 +426,8 @@ BREW_PACKAGES=(
   zenith
   tz
   lf
+  slumber
+  tirith
 )
 
 # Linux General
@@ -1233,6 +1246,71 @@ function install_orbstack() {
   fi
 }
 
+function install_ghostty_themes() {
+  if ! is_linux; then
+    return
+  fi
+
+  local themes_dir="$HOME/.config/ghostty/themes"
+  if [[ -e "$themes_dir/deep" ]]; then
+    return
+  fi
+
+  # Handle case-sensitivity on Linux when system themes exist (Deep vs deep)
+  if [[ -f /usr/share/ghostty/themes/Deep ]]; then
+    mkdir -p "$themes_dir"
+    ln -sf /usr/share/ghostty/themes/Deep "$themes_dir/deep"
+    return
+  fi
+
+  # Some Linux packages (e.g. Terra RPM) omit /usr/share/ghostty/themes entirely
+  log_task_start "Installing Ghostty Deep theme"
+  mkdir -p "$themes_dir"
+  if execute curl -fsSL -o "$themes_dir/Deep" "https://raw.githubusercontent.com/mbadolato/iTerm2-Color-Schemes/master/ghostty/Deep"; then
+    ln -sf Deep "$themes_dir/deep"
+    log_success
+  else
+    log_warn "Failed to download Ghostty Deep theme, continuing..."
+  fi
+}
+
+function install_fish_plugins() {
+  if ! command -v fish >/dev/null 2>&1; then
+    return
+  fi
+
+  local fish_plugins="$HOME/.config/fish/fish_plugins"
+  if [[ ! -f "$fish_plugins" ]]; then
+    return
+  fi
+
+  log_task_start "Installing fish plugins (fisher)"
+  if [[ ! -f "$HOME/.config/fish/functions/fisher.fish" ]]; then
+    if ! execute fish -c 'curl -fsSL https://raw.githubusercontent.com/jorgebucaran/fisher/main/functions/fisher.fish | source && fisher install jorgebucaran/fisher'; then
+      log_warn "Failed to install fisher, skipping fish plugins"
+      return
+    fi
+  fi
+
+  # Remove stale plugin files checked into dotfiles that block fresh fisher installs
+  local installed_plugins
+  installed_plugins="$(fish -c 'fisher list' 2>/dev/null || true)"
+  if ! grep -qi 'joseluisq/gitnow' <<< "$installed_plugins"; then
+    rm -f "$HOME/.config/fish/completions/merge.fish" \
+          "$HOME/.config/fish/completions/move.fish" \
+          "$HOME/.config/fish/completions/tag.fish"
+  fi
+  if ! grep -qi 'pure-fish/pure' <<< "$installed_plugins"; then
+    rm -f "$HOME/.config/fish/functions/fish_mode_prompt.fish"
+  fi
+
+  if execute fish -c "fisher update"; then
+    log_success
+  else
+    log_warn "Failed to install fish plugins, continuing..."
+  fi
+}
+
 # ==============================================================================
 # Main Execution Logic
 # ==============================================================================
@@ -1267,6 +1345,8 @@ function main() {
 
     setup_ssh_keys
     setup_dotfiles
+    install_fish_plugins
+    install_ghostty_themes
 
     install_python_version
 
