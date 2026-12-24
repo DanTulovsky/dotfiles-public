@@ -401,7 +401,7 @@ BREW_PACKAGES=(
 
   # Tools
   cheat
-  tldr
+  tlrc
   chafa
   zoxide
   procs
