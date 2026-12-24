@@ -886,9 +886,14 @@ function docker_linux_install() {
     return
   fi
   log_task_start "Checking Docker installation for Linux"
+  if command -v docker >/dev/null 2>&1; then
+    log_success
+    return
+  fi
+
   if is_fedora; then
       if execute sudo dnf -y install dnf-plugins-core \
-        && execute sudo dnf config-manager addrepo --from-repofile=https://download.docker.com/linux/fedora/docker-ce.repo \
+        && execute sudo dnf config-manager addrepo --overwrite --from-repofile=https://download.docker.com/linux/fedora/docker-ce.repo \
         && execute sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin; then
             log_success
       else
@@ -897,11 +902,6 @@ function docker_linux_install() {
       log_task_start "Adding user to docker group"
       execute sudo usermod -aG docker "$USER" && log_success || log_task_fail
       return
-  fi
-
-  if command -v docker >/dev/null 2>&1; then
-    log_success
-    return
   fi
 
   # Determine distribution for Docker repo URL
