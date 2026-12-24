@@ -371,6 +371,7 @@ BREW_PACKAGES=(
   curl
   wget
   direnv
+  openssl@3
   pyenv
   pyenv-virtualenv
   starship
@@ -1137,6 +1138,7 @@ function install_python_version() {
   [[ -d $PYENV_ROOT/bin ]] && export PATH="$PYENV_ROOT/bin:$PATH"
   if command -v pyenv >/dev/null 2>&1; then
       eval "$(pyenv init -)"
+      export PYTHON_BUILD_HOMEBREW_OPENSSL_FORMULA="openssl@3"
       if execute pyenv install --skip-existing 3.12; then
         log_success
       else
