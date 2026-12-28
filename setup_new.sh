@@ -1357,6 +1357,22 @@ function main() {
     install_tpm
     # install_cheatsheets
 
+    if is_fedora; then
+        local script_dir
+        script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+        local fedora_script="${script_dir}/setup_fedora.sh"
+        if [[ -f "${fedora_script}" ]]; then
+            log_info "Running Fedora-specific setup script..."
+            if [[ "${VERBOSE}" == "true" ]]; then
+                bash "${fedora_script}" --verbose
+            else
+                bash "${fedora_script}"
+            fi
+        else
+            log_warn "Fedora setup script not found: ${fedora_script}"
+        fi
+    fi
+
     log_success "Setup Complete!"
 
     if [ ${#POST_INSTALL_MESSAGES[@]} -gt 0 ]; then
