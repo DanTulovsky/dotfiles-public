@@ -2,8 +2,8 @@
 #
 # setup_fedora.sh
 #
-# Applies Fedora (and Aurora Silicon / KDE Plasma) customizations, apps, and
-# desktop tweaks on top of setup_new.sh. Safe to re-run (idempotent).
+# Applies Aurora Fedora Remix (KDE Plasma / Apple Silicon) customizations,
+# apps, and desktop tweaks on top of setup_new.sh. Safe to re-run (idempotent).
 #
 # Usage:
 #   ./setup_fedora.sh [--verbose]
@@ -83,16 +83,22 @@ run_cmd() {
   fi
 }
 
-is_fedora() {
-  [[ -r /etc/os-release ]] && grep -qi '^ID=.*fedora' /etc/os-release
+is_aurora_fedora_remix() {
+  [[ -r /etc/os-release ]] \
+    && grep -qi '^ID=fedora$' /etc/os-release \
+    && grep -qi '^NAME="Aurora Fedora Remix"' /etc/os-release
 }
 
 is_aurora() {
-  [[ -f /etc/yum.repos.d/aurora.repo ]] || { [[ -r /etc/os-release ]] && grep -qi 'aurora' /etc/os-release; }
+  is_aurora_fedora_remix || [[ -f /etc/yum.repos.d/aurora.repo ]]
 }
 
 is_aarch64() {
   [[ "$(uname -m)" == "aarch64" ]]
+}
+
+is_apple_silicon() {
+  [[ -r /proc/device-tree/compatible ]] && tr '\0' '\n' < /proc/device-tree/compatible | grep -q '^apple,'
 }
 
 has_kde() {
@@ -301,7 +307,7 @@ install_fedora_extra_packages() {
 # ==============================================================================
 
 install_aurora_gaming() {
-  if ! is_aurora; then
+  if ! is_aurora || ! is_aarch64; then
     return 0
   fi
 
@@ -471,7 +477,9 @@ setup_fingerprint() {
 setup_toshy_screenshot_remap() {
   local cfg="$HOME/.config/toshy/toshy_config.py"
   if [[ ! -f "$cfg" ]]; then
-    add_reminder "Toshy is not installed yet; after installing it, re-run ./setup_fedora.sh to apply the Cmd+Shift+S -> Spectacle remap."
+    if is_apple_silicon; then
+      add_reminder "Toshy is not installed yet; after installing it, re-run ./setup_fedora.sh to apply the Cmd+Shift+S -> Spectacle remap."
+    fi
     return 0
   fi
 
@@ -1109,8 +1117,18 @@ collect_manual_reminders() {
   [[ -x "$HOME/.local/bin/agy" ]] || add_reminder "Install Antigravity CLI (agy) to ~/.local/bin/agy."
   [[ -x "$HOME/.local/bin/hermes" ]] || add_reminder "Install Hermes Desktop / Agent if wanted."
 
-  if is_aurora && command -v aurora-speaker-upgrade >/dev/null 2>&1; then
-    add_reminder "If built-in MacBook Air speakers are silent, run: sudo aurora-speaker-upgrade status && sudo aurora-speaker-upgrade --check && sudo aurora-speaker-upgrade run"
+  if is_apple_silicon && command -v aurora-speaker-upgrade >/dev/null 2>&1; then
+    local sg_enabled=false
+    if [[ -s /run/speakerguardd-graph/speakerguardd-owns-speakers ]] \
+       && grep -qx 'result=pass' /run/speakerguardd-graph/state 2>/dev/null \
+       && systemctl is-active speakerguardd-v2.service >/dev/null 2>&1; then
+      sg_enabled=true
+    fi
+    if [[ "$sg_enabled" == "true" ]]; then
+      log_success "Built-in speakers already enabled (speakerguardd-v2 active)"
+    else
+      add_reminder "Built-in speakers are not switched to speakerguardd-v2 yet; run: sudo aurora-speaker-upgrade status && sudo aurora-speaker-upgrade --check && sudo aurora-speaker-upgrade run"
+    fi
   fi
 
   if flatpak info com.hunterwittenborn.Alto >/dev/null 2>&1; then
@@ -1123,12 +1141,12 @@ collect_manual_reminders() {
 # ==============================================================================
 
 main() {
-  if ! is_fedora; then
-    log_info "Not running Fedora — skipping setup_fedora.sh"
+  if ! is_aurora_fedora_remix; then
+    log_info "Not running Aurora Fedora Remix — skipping setup_fedora.sh"
     exit 0
   fi
 
-  log_info "Starting Fedora setup (aurora=$(is_aurora && echo yes || echo no), arch=$(uname -m))..."
+  log_info "Starting Aurora Fedora Remix setup (arch=$(uname -m))..."
 
   guard_profile
   setup_fedora_repos

@@ -711,6 +711,14 @@ function is_fedora() {
   return 1
 }
 
+function is_aurora_fedora_remix() {
+  if [ -r /etc/os-release ]; then
+    grep -qi '^NAME="Aurora Fedora Remix"' /etc/os-release && grep -qi '^ID=fedora$' /etc/os-release
+    return $?
+  fi
+  return 1
+}
+
 function is_arm_linux() {
   uname -m | grep -E -i "arm|aarch64" > /dev/null 2>&1
   return $?
@@ -1357,19 +1365,19 @@ function main() {
     install_tpm
     # install_cheatsheets
 
-    if is_fedora; then
+    if is_aurora_fedora_remix; then
         local script_dir
         script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
         local fedora_script="${script_dir}/setup_fedora.sh"
         if [[ -f "${fedora_script}" ]]; then
-            log_info "Running Fedora-specific setup script..."
+            log_info "Running Aurora Fedora Remix setup script..."
             if [[ "${VERBOSE}" == "true" ]]; then
                 bash "${fedora_script}" --verbose
             else
                 bash "${fedora_script}"
             fi
         else
-            log_warn "Fedora setup script not found: ${fedora_script}"
+            log_warn "Aurora Fedora Remix setup script not found: ${fedora_script}"
         fi
     fi
 
