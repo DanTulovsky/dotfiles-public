@@ -19,15 +19,22 @@ for arg in "$@"; do
 done
 
 POST_INSTALL_MESSAGES=()
+WARNINGS=()
+LOG_FILE="${HOME}/.local/state/setup_fedora.log"
 
 # ==============================================================================
 # Logging & Helpers
 # ==============================================================================
 
-log_info()       { echo -e "\033[34m[INFO]\033[0m $*"; }
-log_success()    { echo -e "\033[32m[OK]\033[0m $*"; }
-log_warn()       { echo -e "\033[33m[WARN]\033[0m $*"; }
-log_error()      { echo -e "\033[31m[ERROR]\033[0m $*" >&2; }
+_write_log() {
+  mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || return 0
+  printf '%s [%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" "$2" >>"$LOG_FILE" 2>/dev/null || true
+}
+
+log_info()       { echo -e "\033[34m[INFO]\033[0m $*"; _write_log INFO "$*"; }
+log_success()    { echo -e "\033[32m[OK]\033[0m $*"; _write_log OK "$*"; }
+log_warn()       { echo -e "\033[33m[WARN]\033[0m $*"; WARNINGS+=("$*"); _write_log WARN "$*"; }
+log_error()      { echo -e "\033[31m[ERROR]\033[0m $*" >&2; WARNINGS+=("ERROR: $*"); _write_log ERROR "$*"; }
 add_reminder()   { POST_INSTALL_MESSAGES+=("$1"); }
 
 # Writes stdin to target file only if missing or content differs.
@@ -77,6 +84,7 @@ run_cmd() {
       local rc=$?
       log_error "Command failed (exit $rc): $*"
       cat "$tmp" >&2
+      cat "$tmp" >>"$LOG_FILE" 2>/dev/null || true
       rm -f "$tmp"
       return $rc
     fi
@@ -1176,7 +1184,7 @@ install_vicinae() {
   log_info "Installing Vicinae via official installer..."
   local tmp
   tmp=$(mktemp)
-  if run_cmd curl -fsSL -o "$tmp" "https://vicinae.com/install" && run_cmd bash "$tmp"; then
+  if run_cmd curl -fsSL -o "$tmp" "https://vicinae.com/install" && run_cmd sudo -E bash "$tmp"; then
     log_success "Vicinae installed"
   else
     log_warn "Failed to install Vicinae — install manually from https://docs.vicinae.com"
@@ -1212,7 +1220,7 @@ install_hermes() {
   log_info "Installing Hermes agent via official installer..."
   local tmp
   tmp=$(mktemp)
-  if run_cmd curl -fsSL -o "$tmp" "https://hermes-agent.nousresearch.com/install.sh" && run_cmd bash "$tmp"; then
+  if run_cmd curl -fsSL -o "$tmp" "https://hermes-agent.nousresearch.com/install.sh" && run_cmd bash "$tmp" --non-interactive; then
     log_success "Hermes installed"
   else
     log_warn "Failed to install Hermes — install manually from https://github.com/NousResearch/hermes-agent"
@@ -1376,7 +1384,16 @@ main() {
   setup_speakers
   collect_manual_reminders
 
-  log_success "Fedora setup complete!"
+  if [[ ${#WARNINGS[@]} -eq 0 ]]; then
+    log_success "Fedora setup complete (0 warnings/errors). Log: ${LOG_FILE}"
+  else
+    echo ""
+    log_warn "Fedora setup finished with ${#WARNINGS[@]} warning(s)/error(s) (log: ${LOG_FILE}):"
+    for w in "${WARNINGS[@]}"; do
+      echo -e "  - \033[33m$w\033[0m"
+    done
+    echo ""
+  fi
 
   if [[ ${#POST_INSTALL_MESSAGES[@]} -gt 0 ]]; then
     echo ""

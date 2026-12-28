@@ -658,27 +658,99 @@ EOF'
   log_info "=== RUN 2 (idempotency check): ~/setup_fedora.sh ==="
   vm_ssh_tty "~/setup_fedora.sh"
 
-  log_info "=== Verifying key results inside VM ==="
+  log_info "=== Verifying all installed items inside VM ==="
   vm_ssh '
-    echo "-- sshd --"
-    systemctl is-enabled sshd && systemctl is-active sshd
-    echo "-- ~/.profile POSIX check --"
-    /usr/bin/sh -n ~/.profile && echo "profile syntax OK"
-    grep -n "\[ -f" ~/.profile
-    echo "-- installed key apps --"
-    for c in ghostty chromium ladybird playerctl notify-send vicinae agy hermes; do
-      command -v "$c" >/dev/null 2>&1 && echo "  OK: $c" || echo "  MISS: $c"
+    pass=0
+    miss=0
+    ok()   { echo "  [OK]   $1"; pass=$((pass+1)); }
+    fail() { echo "  [MISS] $1"; miss=$((miss+1)); }
+    skip() { echo "  [SKIP] $1"; }
+
+    echo "-- DNF extra packages --"
+    for p in chromium firefoxpwa ghostty heroic-games-launcher ladybird playerctl qrencode snapd strace tailscale vte291 widevine-installer; do
+      rpm -q "$p" >/dev/null 2>&1 && ok "rpm:$p" || fail "rpm:$p"
     done
-    rpm -q littlesnitch slack heroic-games-launcher || true
-    echo "-- track-notifier files --"
-    ls -la ~/.local/bin/track-notifier ~/.config/systemd/user/track-notifier.service
-    echo "-- antigravity app --"
-    ls -la ~/.local/opt/antigravity/Antigravity.AppImage ~/.local/share/applications/antigravity-app.desktop 2>&1 || true
-    echo "-- vicinae config --"
-    test -f ~/.config/vicinae/settings.json && echo "  OK: vicinae settings.json" || echo "  MISS: vicinae settings.json"
+
+    echo "-- Local / built RPMs --"
+    for p in littlesnitch slack; do
+      rpm -q "$p" >/dev/null 2>&1 && ok "rpm:$p ($(rpm -q --qf "%{VERSION}" "$p"))" || fail "rpm:$p"
+    done
+
+    echo "-- DNF speed & mirror overrides --"
+    for f in /etc/dnf/libdnf5.conf.d/99-parallel-downloads.conf /etc/dnf/repos.override.d/99-fast-mirrors.repo; do
+      [ -f "$f" ] && ok "$f" || fail "$f"
+    done
+
+    echo "-- Flatpaks --"
+    if command -v flatpak >/dev/null 2>&1; then
+      for app in app.zen_browser.zen com.hunterwittenborn.Alto com.onepassword.OnePassword dev.diegovsky.Riff dev.vencord.Vesktop it.mijorus.gearlever md.obsidian.Obsidian org.signal.Signal; do
+        flatpak info "$app" >/dev/null 2>&1 && ok "flatpak:$app" || fail "flatpak:$app"
+      done
+      ov=$(flatpak override --user --show com.onepassword.OnePassword 2>/dev/null || true)
+      if grep -q "!fallback-x11" <<<"$ov" && grep -q "x11;" <<<"$ov"; then
+        ok "1Password X11 clipboard override"
+      else
+        fail "1Password X11 clipboard override"
+      fi
+    else
+      skip "flatpak not installed"
+    fi
+
+    echo "-- CLI / manual tools --"
+    for c in vicinae agy hermes; do
+      if command -v "$c" >/dev/null 2>&1 || [ -x "$HOME/.local/bin/$c" ]; then
+        ok "cmd:$c"
+      else
+        fail "cmd:$c"
+      fi
+    done
+
+    echo "-- Antigravity App --"
+    for f in "$HOME/.local/opt/antigravity/Antigravity.AppImage" "$HOME/.local/share/applications/antigravity-app.desktop" "$HOME/.local/share/icons/hicolor/512x512/apps/antigravity-app.png"; do
+      [ -e "$f" ] && ok "$f" || fail "$f"
+    done
+
+    echo "-- Services & configs --"
+    if systemctl is-enabled sshd >/dev/null 2>&1 && systemctl is-active sshd >/dev/null 2>&1; then
+      ok "sshd enabled & active"
+    else
+      fail "sshd enabled & active"
+    fi
+    if /usr/bin/sh -n "$HOME/.profile" 2>/dev/null && grep -q "\[ -f" "$HOME/.profile"; then
+      ok "~/.profile POSIX-safe"
+    else
+      fail "~/.profile POSIX-safe"
+    fi
+    for f in "$HOME/.local/bin/track-notifier" "$HOME/.config/systemd/user/track-notifier.service" "$HOME/.config/vicinae/settings.json"; do
+      [ -f "$f" ] && ok "$f" || fail "$f"
+    done
+
+    echo "-- KDE configs --"
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+      [ "$(kreadconfig6 --file "$HOME/.config/kwinrulesrc" --group steam-borders --key decorationpolicy 2>/dev/null)" = "server" ] \
+        && ok "kwinrulesrc steam-borders" || fail "kwinrulesrc steam-borders"
+      [ "$(kreadconfig6 --file "$HOME/.config/kdeglobals" --group KScreen --key XwaylandClientsScale 2>/dev/null)" = "false" ] \
+        && ok "kdeglobals XwaylandClientsScale=false" || fail "kdeglobals XwaylandClientsScale=false"
+      if [ -f /usr/share/kwin/tabbox/big_icons/contents/ui/main.qml ]; then
+        [ -f "$HOME/.local/share/kwin/tabbox/big_icons_hover/contents/ui/main.qml" ] \
+          && ok "big_icons_hover QML" || fail "big_icons_hover QML"
+        [ "$(kreadconfig6 --file "$HOME/.config/kwinrc" --group TabBox --key LayoutName 2>/dev/null)" = "big_icons_hover" ] \
+          && ok "kwinrc LayoutName=big_icons_hover" || fail "kwinrc LayoutName=big_icons_hover"
+      else
+        skip "stock big_icons QML not installed"
+      fi
+    else
+      skip "kwriteconfig6 not installed"
+    fi
+
+    echo "-- Summary: ${pass} passed, ${miss} missing --"
+    if [ "$miss" -gt 0 ]; then
+      echo "Check ~/.local/state/setup_fedora.log inside the VM for details."
+      exit 1
+    fi
   '
 
-  log_ok "VM test completed!"
+  log_ok "VM test completed — all checks passed!"
 }
 
 # ==============================================================================
