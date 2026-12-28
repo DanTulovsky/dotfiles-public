@@ -683,7 +683,7 @@ EOF'
 
     echo "-- Flatpaks --"
     if command -v flatpak >/dev/null 2>&1; then
-      for app in app.zen_browser.zen com.hunterwittenborn.Alto com.onepassword.OnePassword dev.diegovsky.Riff dev.vencord.Vesktop it.mijorus.gearlever md.obsidian.Obsidian org.signal.Signal; do
+      for app in app.zen_browser.zen com.bilingify.readest com.hunterwittenborn.Alto com.onepassword.OnePassword dev.diegovsky.Riff dev.vencord.Vesktop it.mijorus.gearlever md.obsidian.Obsidian org.signal.Signal; do
         flatpak info "$app" >/dev/null 2>&1 && ok "flatpak:$app" || fail "flatpak:$app"
       done
       ov=$(flatpak override --user --show com.onepassword.OnePassword 2>/dev/null || true)

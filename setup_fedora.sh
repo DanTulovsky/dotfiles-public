@@ -443,6 +443,7 @@ install_flatpak_apps() {
 
   local apps=(
     app.zen_browser.zen
+    com.bilingify.readest
     com.hunterwittenborn.Alto
     com.onepassword.OnePassword
     dev.diegovsky.Riff
