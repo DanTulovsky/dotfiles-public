@@ -384,6 +384,7 @@ BREW_PACKAGES=(
   atuin
   rust
   cargo-binstall
+  swift
   sk
   tmux
   zellij

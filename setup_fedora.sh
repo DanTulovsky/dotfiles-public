@@ -272,7 +272,7 @@ install_fedora_extra_packages() {
     heroic-games-launcher
     ladybird
     # CLI & system utilities
-    atuin
+    libnotify
     playerctl
     qrencode
     snapd
@@ -971,10 +971,13 @@ install_antigravity_app() {
 
   if [[ ! -f "$appimage" ]]; then
     log_info "Downloading Antigravity App (${version}, ARM64 AppImage)..."
-    if run_cmd curl -fL -o "$appimage" "$url"; then
-      chmod +x "$appimage"
+    local appimage_tmp="${appimage}.tmp"
+    if run_cmd curl -fL -o "$appimage_tmp" "$url"; then
+      chmod +x "$appimage_tmp"
+      mv "$appimage_tmp" "$appimage"
       log_success "Antigravity App downloaded"
     else
+      rm -f "$appimage_tmp"
       log_warn "Failed to download Antigravity App — download manually from https://antigravity.google/download"
       return 0
     fi
@@ -1020,6 +1023,150 @@ EOF
   else
     log_success "Antigravity App desktop entry already present"
   fi
+}
+
+# ==============================================================================
+# 12b. Direct-Download Apps & Official Installers (Little Snitch, Slack,
+#      Vicinae, Antigravity CLI, Hermes)
+# ==============================================================================
+
+install_slack() {
+  if rpm -q slack >/dev/null 2>&1; then
+    log_success "Slack already installed"
+    return 0
+  fi
+
+  if ! is_aarch64; then
+    add_reminder "Install Slack Desktop RPM from https://slack.com/downloads/linux."
+    return 0
+  fi
+
+  local build_deps=(
+    rpm-build
+    gcc-c++
+    make
+    cpio
+    unzip
+    patch
+    binutils
+    file
+    jq
+    libX11-devel
+    libxkbfile-devel
+  )
+  install_dnf_packages_if_missing "Slack ARM64 build deps" "${build_deps[@]}"
+
+  if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+    install_dnf_packages_if_missing "Node/npm for Slack build" nodejs npm
+  fi
+
+  local repo_dir="$HOME/src/slack-linux-arm64"
+  if [[ ! -d "$repo_dir/.git" ]]; then
+    log_info "Cloning slack-linux-arm64 into ${repo_dir}..."
+    mkdir -p "$(dirname "$repo_dir")"
+    if ! run_cmd git clone https://github.com/AlJohri/slack-linux-arm64.git "$repo_dir"; then
+      log_warn "Failed to clone slack-linux-arm64"
+      add_reminder "Build Slack ARM64 RPM manually from https://github.com/AlJohri/slack-linux-arm64."
+      return 0
+    fi
+  fi
+
+  log_info "Building Slack ARM64 RPM (this takes a minute or two)..."
+  if run_cmd bash -c "cd '$repo_dir' && ./build.sh"; then
+    local rpm_path
+    rpm_path=$(find "$repo_dir/dist" -maxdepth 1 -name 'slack-*.aarch64.rpm' | sort -V | tail -n 1 || true)
+    if [[ -n "$rpm_path" ]] && run_cmd sudo dnf install -y "$rpm_path"; then
+      log_success "Slack installed (${rpm_path})"
+      return 0
+    fi
+  fi
+
+  log_warn "Failed to build/install Slack ARM64 RPM"
+  add_reminder "Build Slack ARM64 RPM manually from https://github.com/AlJohri/slack-linux-arm64."
+}
+
+install_littlesnitch() {
+  if rpm -q littlesnitch >/dev/null 2>&1; then
+    log_success "Little Snitch already installed"
+    return 0
+  fi
+
+  local arch rel
+  arch=$(uname -m)
+  rel=$(curl -fsSL https://obdev.at/products/littlesnitch-linux/download.html 2>/dev/null \
+    | grep -oE "/downloads/littlesnitch-linux/littlesnitch-[^\"]+\\.${arch}\\.rpm" \
+    | head -n 1 || true)
+
+  if [[ -z "$rel" ]]; then
+    log_warn "Could not resolve Little Snitch RPM URL for ${arch} — install manually from https://obdev.at/littlesnitch-linux"
+    add_reminder "Install Little Snitch for Linux RPM from https://obdev.at/littlesnitch-linux."
+    return 0
+  fi
+
+  local tmp
+  tmp=$(mktemp /tmp/littlesnitch-XXXXXX.rpm)
+  log_info "Downloading and installing Little Snitch (${arch})..."
+  if run_cmd curl -fL -o "$tmp" "https://obdev.at${rel}" && run_cmd sudo dnf install -y "$tmp"; then
+    log_success "Little Snitch installed"
+  else
+    log_warn "Failed to install Little Snitch — install manually from https://obdev.at/littlesnitch-linux"
+    add_reminder "Install Little Snitch for Linux RPM from https://obdev.at/littlesnitch-linux."
+  fi
+  rm -f "$tmp"
+}
+
+install_vicinae() {
+  if command -v vicinae >/dev/null 2>&1; then
+    log_success "Vicinae already installed"
+    return 0
+  fi
+
+  log_info "Installing Vicinae via official installer..."
+  local tmp
+  tmp=$(mktemp)
+  if run_cmd curl -fsSL -o "$tmp" "https://vicinae.com/install" && run_cmd bash "$tmp"; then
+    log_success "Vicinae installed"
+  else
+    log_warn "Failed to install Vicinae — install manually from https://docs.vicinae.com"
+    add_reminder "Install Vicinae launcher (https://docs.vicinae.com)."
+  fi
+  rm -f "$tmp"
+}
+
+install_agy_cli() {
+  if [[ -x "$HOME/.local/bin/agy" ]] || command -v agy >/dev/null 2>&1; then
+    log_success "Antigravity CLI (agy) already installed"
+    return 0
+  fi
+
+  log_info "Installing Antigravity CLI (agy) via official installer..."
+  local tmp
+  tmp=$(mktemp)
+  if run_cmd curl -fsSL -o "$tmp" "https://antigravity.google/cli/install.sh" && run_cmd bash "$tmp"; then
+    log_success "Antigravity CLI (agy) installed"
+  else
+    log_warn "Failed to install Antigravity CLI (agy) — install manually from https://antigravity.google"
+    add_reminder "Install Antigravity CLI (agy) to ~/.local/bin/agy."
+  fi
+  rm -f "$tmp"
+}
+
+install_hermes() {
+  if [[ -x "$HOME/.local/bin/hermes" ]] || command -v hermes >/dev/null 2>&1; then
+    log_success "Hermes already installed"
+    return 0
+  fi
+
+  log_info "Installing Hermes agent via official installer..."
+  local tmp
+  tmp=$(mktemp)
+  if run_cmd curl -fsSL -o "$tmp" "https://hermes-agent.nousresearch.com/install.sh" && run_cmd bash "$tmp"; then
+    log_success "Hermes installed"
+  else
+    log_warn "Failed to install Hermes — install manually from https://github.com/NousResearch/hermes-agent"
+    add_reminder "Install Hermes Desktop / Agent if wanted."
+  fi
+  rm -f "$tmp"
 }
 
 # ==============================================================================
@@ -1106,16 +1253,8 @@ EOF
 # ==============================================================================
 
 collect_manual_reminders() {
-  rpm -q elaris >/dev/null 2>&1 || add_reminder "Install Elaris browser RPM from https://elarisbrowser.com (local download)."
-  rpm -q littlesnitch >/dev/null 2>&1 || add_reminder "Install Little Snitch for Linux RPM from https://obdev.at/littlesnitch-linux (local download)."
-  rpm -q slack >/dev/null 2>&1 || add_reminder "Install Slack Desktop RPM from https://slack.com/downloads/linux (local download)."
-
-  [[ -f "$HOME/AppImages/bionic.appimage" ]] || add_reminder "Install Bionic AppImage via Gear Lever."
-  [[ -f "$HOME/AppImages/lmstudio.appimage" ]] || add_reminder "Install LM Studio AppImage via Gear Lever."
-
-  command -v vicinae >/dev/null 2>&1 || add_reminder "Install Vicinae launcher (https://docs.vicinae.com)."
-  [[ -x "$HOME/.local/bin/agy" ]] || add_reminder "Install Antigravity CLI (agy) to ~/.local/bin/agy."
-  [[ -x "$HOME/.local/bin/hermes" ]] || add_reminder "Install Hermes Desktop / Agent if wanted."
+  [[ -f "$HOME/AppImages/bionic.appimage" ]] || add_reminder "Download Bionic AppImage from https://lmstudio.ai and add via Gear Lever (no static URL)."
+  [[ -f "$HOME/AppImages/lmstudio.appimage" ]] || add_reminder "Download LM Studio AppImage from https://lmstudio.ai/download and add via Gear Lever (no static URL)."
 
   if is_apple_silicon && command -v aurora-speaker-upgrade >/dev/null 2>&1; then
     local sg_enabled=false
@@ -1160,6 +1299,11 @@ main() {
   setup_kde_steam_rules
   setup_track_notifier
   install_antigravity_app
+  install_littlesnitch
+  install_slack
+  install_vicinae
+  install_agy_cli
+  install_hermes
   setup_vicinae_config
   collect_manual_reminders
 
