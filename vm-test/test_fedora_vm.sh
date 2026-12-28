@@ -594,8 +594,18 @@ run_tests() {
   vm_ssh "chmod +x ~/setup_new.sh ~/setup_fedora.sh"
 
   if [[ "$REUSE_VM" == "false" && -z "$FROM_CHECKPOINT" ]]; then
-    # Speed up dnf downloads and keep cached RPMs inside the VM/checkpoint
+    # Speed up dnf downloads, keep cached RPMs, and pin fast HTTPS mirrors (with CloudFront fallback)
+    log_info "Configuring fast Fedora mirrors (constant.com + CloudFront fallback)..."
     vm_ssh 'sudo sh -c "grep -q max_parallel_downloads /etc/dnf/dnf.conf || printf \"\nmax_parallel_downloads=10\nkeepcache=True\n\" >> /etc/dnf/dnf.conf"'
+    vm_ssh 'sudo mkdir -p /etc/dnf/repos.override.d && sudo tee /etc/dnf/repos.override.d/99-fast-mirrors.repo >/dev/null << "EOF"
+[fedora]
+metalink=
+baseurl=https://fedora.mirror.constant.com/fedora/linux/releases/$releasever/Everything/$basearch/os/,https://d2lzkl7pfhq30w.cloudfront.net/pub/fedora/linux/releases/$releasever/Everything/$basearch/os/
+
+[updates]
+metalink=
+baseurl=https://fedora.mirror.constant.com/fedora/linux/updates/$releasever/Everything/$basearch/,https://d2lzkl7pfhq30w.cloudfront.net/pub/fedora/linux/updates/$releasever/Everything/$basearch/
+EOF'
   fi
 
   # Seed a sample ~/.profile with unguarded lines on fresh VMs (or if missing)

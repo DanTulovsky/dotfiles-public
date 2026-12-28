@@ -178,8 +178,54 @@ PY
 }
 
 # ==============================================================================
-# 2. Extra DNF Repositories
+# 2. Fast DNF Settings & Extra Repositories
 # ==============================================================================
+
+setup_fast_dnf_mirrors() {
+  if [[ ! -d /etc/dnf/libdnf5.conf.d || ! -d /etc/dnf/repos.override.d ]]; then
+    return 0
+  fi
+
+  local changed=false
+  local tmp
+
+  tmp=$(mktemp)
+  cat >"$tmp" <<'EOF'
+[main]
+max_parallel_downloads=10
+EOF
+  if [[ ! -f /etc/dnf/libdnf5.conf.d/99-parallel-downloads.conf ]] \
+     || ! cmp -s "$tmp" /etc/dnf/libdnf5.conf.d/99-parallel-downloads.conf; then
+    sudo install -m 0644 "$tmp" /etc/dnf/libdnf5.conf.d/99-parallel-downloads.conf
+    changed=true
+  fi
+  rm -f "$tmp"
+
+  tmp=$(mktemp)
+  cat >"$tmp" <<'EOF'
+# Pin fast HTTPS Fedora mirrors (primary: constant.com, fallback: Fedora CloudFront CDN).
+# Remove this file to revert to default metalink mirror selection.
+[fedora]
+metalink=
+baseurl=https://fedora.mirror.constant.com/fedora/linux/releases/$releasever/Everything/$basearch/os/,https://d2lzkl7pfhq30w.cloudfront.net/pub/fedora/linux/releases/$releasever/Everything/$basearch/os/
+
+[updates]
+metalink=
+baseurl=https://fedora.mirror.constant.com/fedora/linux/updates/$releasever/Everything/$basearch/,https://d2lzkl7pfhq30w.cloudfront.net/pub/fedora/linux/updates/$releasever/Everything/$basearch/
+EOF
+  if [[ ! -f /etc/dnf/repos.override.d/99-fast-mirrors.repo ]] \
+     || ! cmp -s "$tmp" /etc/dnf/repos.override.d/99-fast-mirrors.repo; then
+    sudo install -m 0644 "$tmp" /etc/dnf/repos.override.d/99-fast-mirrors.repo
+    changed=true
+  fi
+  rm -f "$tmp"
+
+  if [[ "$changed" == "true" ]]; then
+    log_success "Configured parallel DNF downloads and fast Fedora mirrors (constant.com + CloudFront)"
+  else
+    log_success "Fast DNF mirror config already up to date"
+  fi
+}
 
 setup_fedora_repos() {
   log_info "Configuring extra DNF repositories..."
@@ -311,6 +357,11 @@ install_aurora_gaming() {
     return 0
   fi
 
+  if [[ ! -f /etc/yum.repos.d/aurora.repo && ! -f /usr/share/dnf5/repos.d/aurora.repo ]]; then
+    log_warn "Aurora repo not configured — skipping Aurora gaming stack (steam, aurora-steam-native, aurora-proton, fex-emu-thunks, mesa-aurora-fex-guest)"
+    return 0
+  fi
+
   local aurora_pkgs=(
     steam
     aurora-steam-native
@@ -370,8 +421,9 @@ install_flatpak_apps() {
     return 0
   fi
 
-  if ! flatpak remotes --columns=name 2>/dev/null | grep -qx 'flathub'; then
-    flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true
+  if ! flatpak remotes --system --columns=name 2>/dev/null | grep -qx 'flathub'; then
+    log_info "Adding Flathub system remote..."
+    run_cmd sudo flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
   fi
 
   local apps=(
@@ -396,7 +448,7 @@ install_flatpak_apps() {
     log_success "Flatpaks: all apps already installed"
   else
     log_info "Installing Flatpak apps (${#missing[@]}): ${missing[*]}"
-    if run_cmd flatpak install -y flathub "${missing[@]}"; then
+    if run_cmd sudo flatpak install --system -y --noninteractive flathub "${missing[@]}"; then
       log_success "Flatpak apps installed"
     else
       log_warn "Failed to install some Flatpak apps"
@@ -1303,6 +1355,7 @@ main() {
   log_info "Starting Aurora Fedora Remix setup (arch=$(uname -m))..."
 
   guard_profile
+  setup_fast_dnf_mirrors
   setup_fedora_repos
   install_fedora_extra_packages
   install_aurora_gaming
