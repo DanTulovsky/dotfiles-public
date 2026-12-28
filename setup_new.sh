@@ -68,12 +68,30 @@ function catch_error() {
 }
 
 VERBOSE=false
+case "${SKIP_DOTFILES:-false}" in
+  1|true|TRUE|yes|YES) SKIP_DOTFILES=true ;;
+  *) SKIP_DOTFILES=false ;;
+esac
+
+SUDO_KEEPALIVE_PID=""
+function cleanup_sudo() {
+  if [[ -n "${SUDO_KEEPALIVE_PID:-}" ]]; then
+    kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+  fi
+}
 
 # Parse arguments
-for arg in "$@"; do
-  case $arg in
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --verbose)
       VERBOSE=true
+      shift
+      ;;
+    --skip-dotfiles)
+      SKIP_DOTFILES=true
+      shift
+      ;;
+    *)
       shift
       ;;
   esac
@@ -100,7 +118,7 @@ function install_homebrew() {
     log_task_start "Installing Homebrew"
 
     # Install Homebrew non-interactively
-    if NONINTERACTIVE=1 execute /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; then
+    if NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 execute /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; then
         # Eval shellenv based on platform and architecture
         if is_linux && [[ -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
             eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
@@ -211,19 +229,26 @@ function install_linux_basics() {
 
 function setup_shell() {
     # --- Shell Setup ---
-    # Set fish as default (Note: This might exit the script if it changes shell!)
+    # Check the configured login shell (not just $SHELL, which stays stale until re-login)
     log_task_start "Checking default shell"
-    if ! echo "${SHELL}" | grep fish >/dev/null 2>&1; then
-      log_success "Shell is not fish"
-      log_info "Setting default shell to fish..."
+    local current_login_shell="${SHELL}"
+    if is_linux && command -v getent >/dev/null 2>&1; then
+      current_login_shell="$(getent passwd "$USER" | cut -d: -f7)"
+    elif is_darwin && command -v dscl >/dev/null 2>&1; then
+      current_login_shell="$(dscl . -read "/Users/$USER" UserShell 2>/dev/null | awk '{print $2}' || echo "$SHELL")"
+    fi
+
+    if ! echo "${current_login_shell}" | grep -q fish; then
       if command -v fish >/dev/null 2>&1; then
+        local fish_path
+        fish_path="$(which fish)"
         if is_linux; then
-          execute sudo usermod -s "$(which fish)" "$USER"
+          execute sudo usermod -s "$fish_path" "$USER"
         elif is_darwin; then
-          execute sudo dscl . -create "/Users/$USER" UserShell "$(which fish)"
+          execute sudo dscl . -create "/Users/$USER" UserShell "$fish_path"
         fi
-        log_warn "Default shell changed to fish. Please logout and login again for this to take effect."
-        # Continue execution
+        log_success "Set default shell to fish"
+        POST_INSTALL_MESSAGES+=("Default shell was changed to fish (${fish_path}). Log out and log back in for it to take effect.")
       else
         log_error "fish is not installed"
         exit 1
@@ -262,17 +287,44 @@ function install_dust() {
 
 function setup_ssh_keys() {
     # --- SSH Keys ---
+    if [[ "${SKIP_DOTFILES}" == "true" ]]; then
+      log_info "Skipping SSH key setup (--skip-dotfiles)"
+      return 0
+    fi
+
     local git_identity_file="${HOME}/.ssh/identity.git"
     if [ ! -f "${git_identity_file}" ]; then
+      mkdir -p "${HOME}/.ssh"
+      chmod 700 "${HOME}/.ssh"
       log_info "Generating ssh key for github into ${git_identity_file}"
       ssh-keygen -t ed25519 -f "${git_identity_file}" -N "" -q
-      echo "Add this key to github before continuing: https://github.com/settings/keys"
-      echo ""
-      cat "${git_identity_file}.pub"
-      echo ""
+
+      # Auto-register via gh CLI if already authenticated (or GH_TOKEN is set)
+      local key_verified=false
+      if command -v gh >/dev/null 2>&1 && { [[ -n "${GH_TOKEN:-}" ]] || gh auth status >/dev/null 2>&1; }; then
+        log_info "Uploading SSH key to GitHub via gh CLI..."
+        if gh ssh-key add "${git_identity_file}.pub" --title "$(hostname)-$(date +%Y%m%d)"; then
+          local gh_ssh_output
+          gh_ssh_output=$(ssh -F /dev/null -i "${git_identity_file}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -T git@github.com 2>&1 || true)
+          if echo "$gh_ssh_output" | grep -qi "successfully authenticated"; then
+            log_success "SSH key registered and verified via gh CLI!"
+            key_verified=true
+          else
+            log_warn "gh ssh-key add succeeded, but SSH verification did not confirm auth yet."
+          fi
+        else
+          log_warn "gh ssh-key add failed; falling back to manual instructions."
+        fi
+      fi
+
+      if [ "$key_verified" = false ]; then
+        echo "Add this key to github before continuing: https://github.com/settings/keys"
+        echo ""
+        cat "${git_identity_file}.pub"
+        echo ""
+      fi
 
       # Verify SSH key with retry loop
-      local key_verified=false
       while [ "$key_verified" = false ]; do
         if [ -c /dev/tty ]; then
             read -rp "Press Enter once you have added the key to GitHub to continue..." < /dev/tty
@@ -294,7 +346,9 @@ function setup_ssh_keys() {
                 echo ""
             fi
         else
-            log_warn "Cannot pause for input (no /dev/tty detected). Continuing without verification..."
+            log_warn "Cannot pause for input (no /dev/tty detected). Skipping dotfiles clone."
+            POST_INSTALL_MESSAGES+=("Add ${git_identity_file}.pub to GitHub and re-run setup_new.sh to clone dotfiles-config.")
+            SKIP_DOTFILES=true
             key_verified=true
         fi
       done
@@ -303,6 +357,11 @@ function setup_ssh_keys() {
 
 function setup_dotfiles() {
     # --- Dotfiles Configuration ---
+    if [[ "${SKIP_DOTFILES}" == "true" ]]; then
+      log_info "Skipping dotfiles setup (--skip-dotfiles)"
+      return 0
+    fi
+
     log_task_start "Configuring dotfiles"
 
     if ! grep ".cfg" "$HOME/.gitignore" >/dev/null 2>&1; then
@@ -1332,13 +1391,24 @@ function main() {
         eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
     fi
 
-    # Establish sudo timestamp upfront (will be cleared by Homebrew installer if it runs)
+    # Establish sudo timestamp upfront and keep it alive for long steps
     if command -v sudo >/dev/null 2>&1; then
         sudo -v || {
             log_error "Failed to obtain sudo privileges. Exiting."
             exit 1
         }
+        trap cleanup_sudo EXIT
+        (
+            while sleep 50; do
+                kill -0 "$$" 2>/dev/null || exit 0
+                sudo -n true 2>/dev/null || true
+            done
+        ) </dev/null >/dev/null 2>&1 &
+        SUDO_KEEPALIVE_PID=$!
     fi
+
+    # Front-load GitHub SSH key setup so any manual prompt happens in the first seconds
+    setup_ssh_keys
 
     pre_install_git
     install_homebrew
@@ -1349,10 +1419,8 @@ function main() {
     # Install all brew packages (dev tools, language servers, fonts, etc.)
     install_brew_packages
 
-    setup_shell
     install_dust
 
-    setup_ssh_keys
     setup_dotfiles
     install_fish_plugins
     install_ghostty_themes
@@ -1381,6 +1449,9 @@ function main() {
             log_warn "Aurora Fedora Remix setup script not found: ${fedora_script}"
         fi
     fi
+
+    # Switch default shell to fish last (after guard_profile runs in setup_fedora.sh)
+    setup_shell
 
     log_success "Setup Complete!"
 
