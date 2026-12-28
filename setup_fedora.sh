@@ -1249,26 +1249,41 @@ EOF
 }
 
 # ==============================================================================
+# 13b. Built-In Speakers (Apple Silicon / aurora-speaker-upgrade)
+# ==============================================================================
+
+setup_speakers() {
+  if ! is_apple_silicon || ! command -v aurora-speaker-upgrade >/dev/null 2>&1; then
+    return 0
+  fi
+
+  if [[ -s /run/speakerguardd-graph/speakerguardd-owns-speakers ]] \
+     && grep -qx 'result=pass' /run/speakerguardd-graph/state 2>/dev/null \
+     && systemctl is-active speakerguardd-v2.service >/dev/null 2>&1; then
+    log_success "Built-in speakers already enabled (speakerguardd-v2 active)"
+    return 0
+  fi
+
+  log_info "Checking built-in speaker upgrade (aurora-speaker-upgrade --check)..."
+  if run_cmd sudo aurora-speaker-upgrade --check; then
+    log_info "Check passed — enabling built-in speakers (aurora-speaker-upgrade run)..."
+    if run_cmd sudo aurora-speaker-upgrade run; then
+      log_success "Built-in speakers enabled (speakerguardd-v2)"
+      return 0
+    fi
+  fi
+
+  log_warn "Could not automatically enable built-in speakers"
+  add_reminder "Built-in speakers are not switched to speakerguardd-v2 yet; run: sudo aurora-speaker-upgrade status && sudo aurora-speaker-upgrade --check && sudo aurora-speaker-upgrade run"
+}
+
+# ==============================================================================
 # Manual Reminders
 # ==============================================================================
 
 collect_manual_reminders() {
   [[ -f "$HOME/AppImages/bionic.appimage" ]] || add_reminder "Download Bionic AppImage from https://lmstudio.ai and add via Gear Lever (no static URL)."
   [[ -f "$HOME/AppImages/lmstudio.appimage" ]] || add_reminder "Download LM Studio AppImage from https://lmstudio.ai/download and add via Gear Lever (no static URL)."
-
-  if is_apple_silicon && command -v aurora-speaker-upgrade >/dev/null 2>&1; then
-    local sg_enabled=false
-    if [[ -s /run/speakerguardd-graph/speakerguardd-owns-speakers ]] \
-       && grep -qx 'result=pass' /run/speakerguardd-graph/state 2>/dev/null \
-       && systemctl is-active speakerguardd-v2.service >/dev/null 2>&1; then
-      sg_enabled=true
-    fi
-    if [[ "$sg_enabled" == "true" ]]; then
-      log_success "Built-in speakers already enabled (speakerguardd-v2 active)"
-    else
-      add_reminder "Built-in speakers are not switched to speakerguardd-v2 yet; run: sudo aurora-speaker-upgrade status && sudo aurora-speaker-upgrade --check && sudo aurora-speaker-upgrade run"
-    fi
-  fi
 
   if flatpak info com.hunterwittenborn.Alto >/dev/null 2>&1; then
     add_reminder "Alto + Dropbox: sync specific subfolders (not the entire root) and optionally use your own Dropbox App ID to avoid rate limits & 5-minute timeouts."
@@ -1305,6 +1320,7 @@ main() {
   install_agy_cli
   install_hermes
   setup_vicinae_config
+  setup_speakers
   collect_manual_reminders
 
   log_success "Fedora setup complete!"
