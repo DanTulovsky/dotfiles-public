@@ -73,7 +73,13 @@ kwrite_if_changed() {
 
 run_cmd() {
   if [[ "$VERBOSE" == "true" ]]; then
-    "$@"
+    if "$@"; then
+      return 0
+    else
+      local rc=$?
+      log_error "Command failed (exit $rc): $*"
+      return $rc
+    fi
   else
     local tmp
     tmp=$(mktemp)
@@ -326,6 +332,7 @@ install_fedora_extra_packages() {
     heroic-games-launcher
     ladybird
     # CLI & system utilities
+    git
     libnotify
     playerctl
     qrencode
