@@ -539,8 +539,45 @@ setup_fingerprint() {
 }
 
 # ==============================================================================
-# 8. Toshy: Cmd+Shift+S -> Spectacle Rectangular Region Capture
+# 8. Toshy: Install & Cmd+Shift+S -> Spectacle Rectangular Region Capture
 # ==============================================================================
+
+install_toshy() {
+  if ! is_apple_silicon; then
+    return 0
+  fi
+
+  if [[ -f "$HOME/.config/toshy/toshy_config.py" ]]; then
+    log_success "Toshy already installed"
+    return 0
+  fi
+
+  local tmp_dir archive src_dir
+  tmp_dir=$(mktemp -d /tmp/toshy-XXXXXX)
+  archive="${tmp_dir}/toshy.tar.gz"
+  src_dir="${tmp_dir}/src"
+  mkdir -p "$src_dir"
+
+  log_info "Downloading Toshy from GitHub..."
+  if ! run_cmd curl -fsSL -o "$archive" "https://codeload.github.com/RedBearAK/toshy/tar.gz/main" \
+     || ! run_cmd tar -xzf "$archive" -C "$src_dir" --strip-components=1; then
+    rm -rf "$tmp_dir"
+    log_warn "Failed to download/extract Toshy"
+    add_reminder "Install Toshy manually: sh -c \"\$(curl -L https://raw.githubusercontent.com/RedBearAK/toshy/main/scripts/bootstrap.sh)\""
+    return 0
+  fi
+
+  log_info "Installing Toshy (non-interactive)..."
+  # --admin-capable yes & --skip-update-check bypass bootstrap prompts;
+  # piped 'y' answers the KDE grouped window-switcher KWin script prompt.
+  if run_cmd bash -c "cd '$src_dir' && printf 'y\n' | python3 ./setup_toshy.py install --admin-capable yes --skip-update-check"; then
+    log_success "Toshy installed"
+  else
+    log_warn "Toshy automated install failed (may have hit an interactive prompt)"
+    add_reminder "Install Toshy manually: sh -c \"\$(curl -L https://raw.githubusercontent.com/RedBearAK/toshy/main/scripts/bootstrap.sh)\""
+  fi
+  rm -rf "$tmp_dir"
+}
 
 setup_toshy_screenshot_remap() {
   local cfg="$HOME/.config/toshy/toshy_config.py"
@@ -1378,6 +1415,7 @@ main() {
   install_flatpak_apps
   enable_services
   setup_fingerprint
+  install_toshy
   setup_toshy_screenshot_remap
   setup_kde_task_switcher
   setup_kde_steam_rules
