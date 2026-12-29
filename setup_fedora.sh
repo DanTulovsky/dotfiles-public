@@ -1425,6 +1425,95 @@ EOF
 }
 
 # ==============================================================================
+# 13a. Custom Vicinae Extensions (people-app, life-dashboard)
+# ==============================================================================
+
+install_vicinae_extensions() {
+  local ext_root="${XDG_DATA_HOME:-$HOME/.local/share}/vicinae/extensions"
+  local specs=(
+    "people|people-app|git@github.com:nl0-wetsnow/people-app.git"
+    "life-dashboard|life-dashboard|git@github.com:nl0-wetsnow/life-dashboard.git"
+  )
+
+  local missing=()
+  local spec ext_name repo_name repo_url
+  for spec in "${specs[@]}"; do
+    IFS='|' read -r ext_name repo_name repo_url <<<"$spec"
+    if [[ -f "${ext_root}/${ext_name}/package.json" ]]; then
+      log_success "Vicinae extension '${ext_name}' already installed"
+    else
+      missing+=("$spec")
+    fi
+  done
+
+  if [[ ${#missing[@]} -eq 0 ]]; then
+    return 0
+  fi
+
+  local task_bin=""
+  if command -v task >/dev/null 2>&1; then
+    task_bin=$(command -v task)
+  elif [[ -x /home/linuxbrew/.linuxbrew/bin/task ]]; then
+    task_bin="/home/linuxbrew/.linuxbrew/bin/task"
+  elif command -v brew >/dev/null 2>&1 || [[ -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
+    local brew_bin
+    brew_bin=$(command -v brew 2>/dev/null || echo /home/linuxbrew/.linuxbrew/bin/brew)
+    log_info "Installing go-task via Homebrew..."
+    if run_cmd "$brew_bin" install go-task/tap/go-task; then
+      task_bin=$(command -v task 2>/dev/null || echo /home/linuxbrew/.linuxbrew/bin/task)
+    fi
+  fi
+
+  if [[ -z "$task_bin" || ! -x "$task_bin" ]]; then
+    log_warn "go-task (task) not found — cannot build custom Vicinae extensions"
+    add_reminder "Install go-task, clone people-app & life-dashboard into ~/src, and run 'task vicinae-install' in each."
+    return 0
+  fi
+
+  if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+    if [[ -x /home/linuxbrew/.linuxbrew/bin/node && -x /home/linuxbrew/.linuxbrew/bin/npm ]]; then
+      export PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
+    else
+      install_dnf_packages_if_missing "Node/npm for Vicinae extensions" nodejs npm
+    fi
+  fi
+
+  for spec in "${missing[@]}"; do
+    IFS='|' read -r ext_name repo_name repo_url <<<"$spec"
+    local repo_dir="$HOME/src/${repo_name}"
+
+    if [[ ! -d "$repo_dir/.git" ]]; then
+      if [[ ! -f "$HOME/.ssh/identity.git" && ! -f "$HOME/.ssh/id_ed25519" && ! -f "$HOME/.ssh/id_rsa" && -z "${SSH_AUTH_SOCK:-}" ]]; then
+        log_warn "No GitHub SSH key found — skipping clone of private repo ${repo_name}"
+        add_reminder "After configuring GitHub SSH auth, clone ${repo_url} to ${repo_dir} and run 'task vicinae-install'."
+        continue
+      fi
+
+      log_info "Cloning ${repo_name} into ${repo_dir}..."
+      mkdir -p "$(dirname "$repo_dir")"
+      local clone_env=()
+      if [[ -f "$HOME/.ssh/identity.git" ]] && ! grep -qi 'github\.com' "$HOME/.ssh/config" 2>/dev/null; then
+        clone_env=(env GIT_SSH_COMMAND="ssh -i $HOME/.ssh/identity.git -o IdentitiesOnly=yes")
+      fi
+      if ! run_cmd "${clone_env[@]}" git clone "$repo_url" "$repo_dir"; then
+        log_warn "Failed to clone ${repo_name} (private repo requires GitHub SSH access)"
+        add_reminder "Clone ${repo_url} to ${repo_dir} and run 'task vicinae-install'."
+        continue
+      fi
+    fi
+
+    log_info "Installing Vicinae extension '${ext_name}' via 'task vicinae-install'..."
+    if run_cmd bash -c "cd '$repo_dir' && '$task_bin' vicinae-install"; then
+      log_success "Vicinae extension '${ext_name}' installed"
+      add_reminder "Configure preferences (Server URL & token) for the '${ext_name}' Vicinae extension."
+    else
+      log_warn "Failed to build/install Vicinae extension '${ext_name}'"
+      add_reminder "Run 'cd ${repo_dir} && task vicinae-install' to install the '${ext_name}' Vicinae extension."
+    fi
+  done
+}
+
+# ==============================================================================
 # 13b. Built-In Speakers (Apple Silicon / aurora-speaker-upgrade)
 # ==============================================================================
 
@@ -1505,6 +1594,7 @@ main() {
   install_agy_cli
   install_hermes
   setup_vicinae_config
+  install_vicinae_extensions
   setup_speakers
   collect_manual_reminders
 
