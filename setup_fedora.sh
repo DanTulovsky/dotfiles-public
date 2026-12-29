@@ -1132,7 +1132,7 @@ EOF
 
 # ==============================================================================
 # 12b. Direct-Download Apps & Official Installers (Little Snitch, Slack,
-#      Vicinae, Antigravity CLI, Hermes)
+#      Reolink, Vicinae, Antigravity CLI, Hermes)
 # ==============================================================================
 
 install_slack() {
@@ -1188,6 +1188,77 @@ install_slack() {
 
   log_warn "Failed to build/install Slack ARM64 RPM"
   add_reminder "Build Slack ARM64 RPM manually from https://github.com/AlJohri/slack-linux-arm64."
+}
+
+install_reolink() {
+  local arch
+  arch=$(uname -m)
+
+  if ! command -v flatpak >/dev/null 2>&1; then
+    log_warn "flatpak not found — skipping Reolink Linux Client"
+    return 0
+  fi
+
+  if flatpak info --arch="$arch" io.github.todesengelx.ReolinkLinux >/dev/null 2>&1; then
+    log_success "Reolink Linux Client (${arch}) already installed"
+    return 0
+  fi
+
+  if ! is_aarch64; then
+    add_reminder "Install Reolink Linux Client Flatpak/AppImage from https://github.com/TodesengelX/reolink-native-linux/releases/latest."
+    return 0
+  fi
+
+  if ! flatpak remotes --system --columns=name 2>/dev/null | grep -qx 'flathub'; then
+    log_info "Adding Flathub system remote..."
+    run_cmd sudo flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+  fi
+
+  local repo_dir="$HOME/src/reolink-native-linux"
+  if [[ ! -d "$repo_dir/.git" ]]; then
+    log_info "Cloning reolink-native-linux into ${repo_dir}..."
+    mkdir -p "$(dirname "$repo_dir")"
+    if ! run_cmd git clone https://github.com/TodesengelX/reolink-native-linux.git "$repo_dir"; then
+      log_warn "Failed to clone reolink-native-linux"
+      add_reminder "Build Reolink Linux Client ARM64 Flatpak manually from https://github.com/TodesengelX/reolink-native-linux."
+      return 0
+    fi
+  fi
+
+  local manifest="packaging/flatpak/io.github.todesengelx.ReolinkLinux.yml"
+  local rt_ver
+  rt_ver=$(sed -n "s/^runtime-version:[[:space:]]*['\"]\\{0,1\\}\\([^'\"]*\\)['\"]\\{0,1\\}$/\\1/p" "${repo_dir}/${manifest}" | head -n 1)
+  [[ -n "$rt_ver" ]] || rt_ver="6.11"
+
+  local build_refs=(
+    org.flatpak.Builder
+    "org.kde.Platform//${rt_ver}"
+    "org.kde.Sdk//${rt_ver}"
+  )
+  local missing_refs=()
+  local ref
+  for ref in "${build_refs[@]}"; do
+    if ! flatpak info --arch="$arch" "$ref" >/dev/null 2>&1; then
+      missing_refs+=("$ref")
+    fi
+  done
+
+  if [[ ${#missing_refs[@]} -gt 0 ]]; then
+    log_info "Installing Flatpak build deps for Reolink (${missing_refs[*]})..."
+    if ! run_cmd sudo flatpak install --system -y --noninteractive flathub "${missing_refs[@]}"; then
+      log_warn "Failed to install Flatpak build dependencies for Reolink Linux Client"
+      add_reminder "Install org.flatpak.Builder, org.kde.Platform//${rt_ver}, and org.kde.Sdk//${rt_ver}, then build ${repo_dir}/${manifest}."
+      return 0
+    fi
+  fi
+
+  log_info "Building Reolink Linux Client ARM64 Flatpak (this takes a few minutes)..."
+  if run_cmd bash -c "cd '$repo_dir' && flatpak run org.flatpak.Builder --user --install --force-clean -y build-flatpak '$manifest'"; then
+    log_success "Reolink Linux Client (${arch}) built and installed"
+  else
+    log_warn "Failed to build/install Reolink Linux Client ARM64 Flatpak"
+    add_reminder "Build Reolink Linux Client ARM64 Flatpak manually: cd ${repo_dir} && flatpak run org.flatpak.Builder --user --install --force-clean -y build-flatpak ${manifest}"
+  fi
 }
 
 install_littlesnitch() {
@@ -1393,6 +1464,12 @@ collect_manual_reminders() {
   if flatpak info com.hunterwittenborn.Alto >/dev/null 2>&1; then
     add_reminder "Alto + Dropbox: sync specific subfolders (not the entire root) and optionally use your own Dropbox App ID to avoid rate limits & 5-minute timeouts."
   fi
+
+  if command -v flatpak >/dev/null 2>&1 && flatpak info --arch="$(uname -m)" io.github.todesengelx.ReolinkLinux >/dev/null 2>&1; then
+    add_reminder "Reolink Linux Client SSH tunnel (fish):
+      set -x CAMERA_IP 192.168.86.64
+      sudo ssh -F ${HOME}/.ssh/config -i ${HOME}/.ssh/identity.git -N -L 80:\$CAMERA_IP:80 -L 9000:\$CAMERA_IP:9000 -L 1935:\$CAMERA_IP:1935 -L 8443:\$CAMERA_IP:443 -L 554:\$CAMERA_IP:554 pi-dacha"
+  fi
 }
 
 # ==============================================================================
@@ -1423,6 +1500,7 @@ main() {
   install_antigravity_app
   install_littlesnitch
   install_slack
+  install_reolink
   install_vicinae
   install_agy_cli
   install_hermes
